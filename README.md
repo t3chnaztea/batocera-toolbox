@@ -226,7 +226,7 @@ connected device.
 On the Batocera machine (recommended), from an SSH shell:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/t3chnaztea/batocera-toolbox/v0.4.2/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/t3chnaztea/batocera-toolbox/v0.4.3/install.sh | bash
 ```
 
 It downloads the Toolbox, installs it into the PORTS menu with its icon and
@@ -235,8 +235,8 @@ description, and (in an interactive shell) runs a short onboarding wizard
 already ships Python, pygame, rsync, and curl. The wizard uses whiptail
 when it's there and plain prompts when it isn't (Batocera 44 dropped it).
 
-That one-liner pins to the **`v0.4.2`** release for a reproducible install. For
-the rolling latest, swap `v0.4.2` for `main` (or set `TOOLBOX_REF=main`). As
+That one-liner pins to the **`v0.4.3`** release for a reproducible install. For
+the rolling latest, swap `v0.4.3` for `main` (or set `TOOLBOX_REF=main`). As
 with any `curl | bash` installer, this runs as root and trusts this repo. Read
 [`install.sh`](install.sh) first if you'd rather not, or clone and run it
 locally.
