@@ -117,14 +117,16 @@ scans (audit/BIOS/restore-list/library) all run on a crash-safe worker that
 surfaces an error screen instead of hanging if something goes wrong.
 
 ### BIOS Check
-Reports which BIOS files are missing/invalid per system, so "why won't this game
+Reports which BIOS files are missing or have the wrong hash per system, so "why won't this game
 boot" is one screen instead of a guess. **Version-aware by construction:** it
 parses `batocera-systems`, so the check tracks the installed OS version (no
 hardcoded MD5 list to go stale). The installed version is stamped on the report.
 
 The default view shows only the systems you actually play that have a real
 problem. `X`/Space toggles to all systems with any problem; Enter drills into a
-system to list the exact offending files (`STATUS  md5  path`).
+system to list the exact offending files (`MISSING` or `WRONG MD5`, then the
+path). Batocera 44 calls a wrong-hash file `UNTESTED`; the Toolbox counts it
+as a problem.
 
 **Core-aware suppression.** `batocera-systems` reports the BIOS need of a
 system's *default* core even when you've selected a different core that needs no
@@ -134,13 +136,21 @@ selected core from `batocera.conf` and, when it matches a known BIOS-free core
 it `*` / teal. The header notes how many were hidden this way.
 
 ### Shaders
-Per-system **renderer-path** picker. Batocera drives shaders through
-`<system>-renderer.shader=<path>`, so this manages that key. It enumerates the
-shader presets that actually exist under `/usr/share/batocera/shaders` +
-`/userdata/shaders`, shows the effective current shader per system, and writes
-only a real preset (an invalid value is rejected *before* the file is written).
-A timestamped `batocera.conf.bak-toolbox-*` is written before each edit; every
-other conf line is preserved.
+Per-system shader picker. It lists the shader presets that actually exist
+under `/usr/share/batocera/shaders` + `/userdata/shaders`, shows what each
+system uses now, and writes only a real preset (an invalid value is rejected
+*before* anything is written). How it writes depends on your Batocera version:
+
+- **Batocera 44 and newer** read shaders only from a shaderset, so the Toolbox
+  keeps its own: `/userdata/shaders/configs/toolbox/rendering-defaults.yml`.
+  Picking a shader adds the system to that file and sets
+  `<system>.shaderset=toolbox`. Clearing it removes both, but never touches a
+  shaderset you set by hand or any other set's files.
+- **Batocera 43 and older** use `<system>-renderer.shader=<path>`, so that's
+  the key it writes there.
+
+A timestamped `batocera.conf.bak-toolbox-*` is written before each conf edit;
+every other conf line is preserved.
 
 ### Library (1G1R)
 **1G1R** ("1 Game 1 ROM") collapses a No-Intro/Redump set, which ships many
@@ -284,7 +294,7 @@ toolbox/
       restore.py        pull a category back (mirror of backup, no --delete)
       audit.py          read-only ROM dashboard
       bios.py           version-aware BIOS check (parses batocera-systems)
-      shaders.py        per-system renderer-path picker
+      shaders.py        per-system shader picker (toolbox shaderset on v44+)
       library.py        1G1R dedup: hide redundant variants in gamelist.xml
       perf.py           per-system run-ahead + overclock toggles
       cheevos.py        RetroAchievements profile view (read-only)

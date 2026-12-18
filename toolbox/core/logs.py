@@ -1,7 +1,7 @@
 """Read-only crash/log inspection for the cabinet's /userdata/system/logs.
 
 Answers "why did the last game crash" without an SSH session: parses Batocera's
-`es_launch_stdout.log` (written by emulatorlauncher.py) for the most recent
+`es_launch_stdout.log` (emulatorlauncher.py on v43, batocera-launch on v44) for the most recent
 launch -- game, system, emulator, exit status, a plain-language verdict, and the
 error lines from `es_launch_stderr.log` -- and lists/tails any log file. Every
 decision lives in pure functions the self-test exercises with synthetic text;
@@ -16,16 +16,26 @@ from pathlib import Path
 
 _DEFAULT_LOG_DIR = "/userdata/system/logs"
 
-# emulatorlauncher.py launch markers (format observed on Batocera v43):
+# Launch markers.
+# Batocera v43 (emulatorlauncher.py):
 #   ... 'gameStart', '<system>', '<emulator>', '<core>', PosixPath('<rompath>')
 #   ... launch Exiting configgen with status <N>
-# The rompath is Python's repr of a PosixPath, so a path containing an
-# apostrophe (common in No-Intro names, e.g. "Assassin's Creed") is emitted with
-# DOUBLE quotes -- PosixPath("..."). Accept either quote style, or the launch is
-# invisible and the card reports the previous game's verdict.
+# Batocera v44 (batocera_launch):
+#   ... Arguments: Arguments(system='<system>', rom=PosixPath('<rompath>'), ...)
+#   ... 'gameStart', '<system>', '<emulator>', '<core>', Rom('<rompath>')
+#   ... Exiting batocera-launch with status <N>
+# v44 logs the gameStart line only when a user script exists in
+# /userdata/system/scripts, but always logs the Arguments line, so that is the
+# per-launch marker when present; gameStart then only fills emulator/core.
+# The rompath is Python's repr, so a path containing an apostrophe (common in
+# No-Intro names, e.g. "Assassin's Creed") is emitted with DOUBLE quotes.
+# Accept either quote style, or the launch is invisible and the card reports
+# the previous game's verdict.
 _GAMESTART = re.compile(
-    r"""'gameStart',\s*'([^']*)',\s*'([^']*)',\s*'([^']*)',\s*PosixPath\((['"])(.*?)\4\)""")
-_STATUS = re.compile(r"Exiting configgen with status (-?\d+)")
+    r"""'gameStart',\s*'([^']*)',\s*'([^']*)',\s*'([^']*)',\s*(?:PosixPath|Rom)\((['"])(.*?)\4\)""")
+_ARGS = re.compile(
+    r"""Arguments\(system='([^']*)',\s*rom=(?:PosixPath|Rom)\((['"])(.*?)\2\)""")
+_STATUS = re.compile(r"Exiting (?:configgen|batocera-launch) with status (-?\d+)")
 
 # Substrings that mark a line as an error worth surfacing in the crash summary.
 _ERR_MARKERS = ("ERROR", "Error", "Segmentation", "Traceback", "No such",
@@ -128,22 +138,33 @@ def parse_last_launch(stdout_text: str, stderr_text: str = "",
     The Toolbox is itself a Port, so its own `gameStart` (`Toolbox.sh`) is always
     the last marker in the log while you're reading this; `ignore_basename` skips
     it so the card reports the game you launched *before* opening the viewer.
-    Status/errors are scoped to that launch's window (up to the next `gameStart`):
+    Status/errors are scoped to that launch's window (up to the next launch):
     a missing status means the run never returned cleanly (a hang or hard crash).
     """
-    matches = list(_GAMESTART.finditer(stdout_text))
+    # (system, rompath, start, end-of-marker) per launch, oldest first.
+    args = list(_ARGS.finditer(stdout_text))
+    if args:
+        marks = [(a.group(1), a.group(3), a.start(), a.end()) for a in args]
+    else:
+        marks = [(g.group(1), g.group(5), g.start(), g.end())
+                 for g in _GAMESTART.finditer(stdout_text)]
     chosen = None
-    for i in range(len(matches) - 1, -1, -1):
-        if os.path.basename(matches[i].group(5)) != ignore_basename:
+    for i in range(len(marks) - 1, -1, -1):
+        if os.path.basename(marks[i][1]) != ignore_basename:
             chosen = i
             break
     if chosen is None:
         return None
-    m = matches[chosen]
-    system, emulator, core, rompath = m.group(1), m.group(2), m.group(3), m.group(5)
+    system, rompath, _start, mark_end = marks[chosen]
     game = os.path.basename(rompath) or rompath
-    end = matches[chosen + 1].start() if chosen + 1 < len(matches) else len(stdout_text)
-    window = stdout_text[m.end():end]
+    end = marks[chosen + 1][2] if chosen + 1 < len(marks) else len(stdout_text)
+    if args:
+        gs = _GAMESTART.search(stdout_text, mark_end, end)
+        emulator, core = (gs.group(2), gs.group(3)) if gs else ("?", "?")
+    else:
+        g = _GAMESTART.match(stdout_text, _start)
+        emulator, core = g.group(2), g.group(3)
+    window = stdout_text[mark_end:end]
     sm = _STATUS.search(window)
     status = int(sm.group(1)) if sm else None
     if status == 0:

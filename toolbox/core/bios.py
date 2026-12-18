@@ -15,7 +15,11 @@ dev Mac). The RUNNER shells out to the tool; all I/O stays out of the parser.
     OK   abc123...  bios/foo.rom
     MISSING  -  bios/bar.zip      # md5 may be "-" (existence-only check)
     INVALID  dead00...  bios/baz.bin
-    UNTESTED  ...  bios/qux.rom
+    UNTESTED  ...  bios/qux.rom   # v44: file present, md5 doesn't match
+
+Batocera 44 prints only MISSING and UNTESTED, and UNTESTED means the file is
+there with the wrong hash (or a zip that won't open). Older releases also used
+INVALID. Both count as "wrong": the md5 printed is the EXPECTED one.
 
 Status is the first whitespace token, the md5 is the second (or ``-``), and the
 path is the rest of the line (may contain spaces).
@@ -33,6 +37,8 @@ STATUS_OK = "OK"
 STATUS_MISSING = "MISSING"
 STATUS_INVALID = "INVALID"
 STATUS_UNTESTED = "UNTESTED"
+# Statuses that mean the game may not boot: absent, or present with a bad hash.
+BAD_STATUSES = (STATUS_MISSING, STATUS_INVALID, STATUS_UNTESTED)
 
 # Systems -> cores that need NO BIOS for that system. ``batocera-systems``
 # reports the requirement of a system's DEFAULT core regardless of which core
@@ -84,8 +90,14 @@ class SystemBios:
 
     @property
     def problems(self) -> int:
-        """Files that will actually stop a game booting: missing or wrong."""
-        return self.missing + self.invalid
+        """Files that will actually stop a game booting: missing or wrong
+        (INVALID before v44, UNTESTED on v44)."""
+        return self.missing + self.wrong
+
+    @property
+    def wrong(self) -> int:
+        """Present but with the wrong hash."""
+        return self.invalid + self.untested
 
 
 def parse_systems_output(text: str) -> list[SystemBios]:

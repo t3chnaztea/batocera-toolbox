@@ -243,6 +243,71 @@ MISSING  2c66f5911e5b42b8ebe113403548eee7  bios/colecovision.rom
 """
 
 
+_BIOS_V44 = """\
+File is not a zip file
+> apple2
+UNTESTED 5f1be0c1cdff26f5956eef9643911886 bios/d2fdc.zip
+> atomiswave
+UNTESTED 85254fbe320ca82a768ec2c26bb08def bios/dc/awbios.zip
+> psx
+MISSING 8dd7d5296a650fac7319bce665a6a53c bios/scph5500.bin
+UNTESTED 490f666e1afb15b7362b406ed1cea246 bios/scph5501.bin
+"""
+
+
+def test_shaders_v44(tmp: Path) -> None:
+    from toolbox.core import shaders, config
+    print("[shaders v44]")
+    check("mode: 43.1 -> renderer", shaders.mode("43.1") == "renderer")
+    check("mode: 44 -> shaderset", shaders.mode("44") == "shaderset")
+    check("mode: unknown -> shaderset", shaders.mode("unknown") == "shaderset")
+    presets = shaders.enumerate_presets()
+    conf = config.batocera_conf()
+    conf.write_text("global.shaderset=none\nnes.shaderset=retro\nother.key=foo\n")
+    yml = shaders.toolbox_set_path()
+
+    shaders.set_shader("mame", "crt/crt-royale", presets=presets, how="shaderset")
+    text = conf.read_text()
+    check("v44 set: <sys>.shaderset=toolbox written", "mame.shaderset=toolbox" in text)
+    check("v44 set: no renderer key written", "renderer.shader" not in text)
+    check("v44 set: yml holds the preset", shaders.read_set_entries() == {"mame": "crt/crt-royale"})
+    ytext = yml.read_text()
+    check("v44 yml: always has a default key (empty file crashes launches)",
+          "default: {}" in ytext)
+    check("v44 yml: value is a quoted string", 'shader: "crt/crt-royale"' in ytext)
+    check("v44 label: own pick", shaders.current_label("mame", text, how="shaderset") == "crt/crt-royale")
+    check("v44 label: hand-set shaderset", shaders.current_label("nes", text, how="shaderset") == "(set: retro)")
+    check("v44 label: global", shaders.current_label("snes", text, how="shaderset") == "(global set: none)")
+
+    shaders.set_shader("nes", "crt/crt-royale", presets=presets, how="shaderset")
+    text = conf.read_text()
+    check("v44 set replaces the system's shaderset line",
+          "nes.shaderset=toolbox" in text and "nes.shaderset=retro" not in text)
+
+    shaders.set_shader("mame", shaders.INHERIT, presets=presets, how="shaderset")
+    text = conf.read_text()
+    check("v44 inherit: removes mame.shaderset=toolbox", "mame.shaderset" not in text)
+    check("v44 inherit: drops the yml entry", "mame" not in shaders.read_set_entries())
+    check("v44 inherit: other lines kept", "other.key=foo" in text and "nes.shaderset=toolbox" in text)
+
+    conf.write_text("snes.shaderset=retro\n")
+    shaders.set_shader("snes", shaders.INHERIT, presets=presets, how="shaderset")
+    check("v44 inherit never removes a set you chose by hand",
+          "snes.shaderset=retro" in conf.read_text())
+
+    raised = False
+    try:
+        shaders.set_shader("gb", "bogus/typo", presets=presets, how="shaderset")
+    except ValueError:
+        raised = True
+    check("v44: invalid preset rejected before any write",
+          raised and "gb" not in shaders.read_set_entries() and "gb." not in conf.read_text())
+
+    shaders.write_set_entries({"x": 'odd "name": #1'})
+    check("v44 yml round-trips quotes, colons and #",
+          shaders.read_set_entries() == {"x": 'odd "name": #1'})
+
+
 def test_bios(tmp: Path) -> None:
     from toolbox.core import bios
     print("[bios]")
@@ -267,7 +332,18 @@ def test_bios(tmp: Path) -> None:
     check("missing md5 dash kept", any(f.md5 == "-" for f in miss))
 
     dc = by["dreamcast"]
-    check("dreamcast untested == 1, no problems", dc.untested == 1 and dc.problems == 0)
+    check("dreamcast untested == 1 counts as a problem (wrong md5)",
+          dc.untested == 1 and dc.wrong == 1 and dc.problems == 1)
+
+    # Real Batocera 44 output: only MISSING and UNTESTED exist, and UNTESTED is
+    # a present file with the wrong hash. Zip errors print before any header.
+    v44 = bios.parse_systems_output(_BIOS_V44)
+    by44 = {s.system: s for s in v44}
+    check("v44: zip error lines before the first header are skipped",
+          sorted(by44) == ["apple2", "atomiswave", "psx"])
+    check("v44: UNTESTED is a problem", by44["atomiswave"].problems == 1)
+    check("v44: MISSING + UNTESTED both count", by44["psx"].problems == 2)
+    check("v44: BAD_STATUSES covers UNTESTED", bios.STATUS_UNTESTED in bios.BAD_STATUSES)
 
     # relevant(): only played systems WITH problems
     played = {"psx", "snes"}  # dreamcast not played; snes has no problems
@@ -794,6 +870,36 @@ def test_logs(tmp: Path) -> None:
 
     check("logs none when no gameStart", logs.parse_last_launch("nothing") is None)
 
+    # Batocera 44 (batocera_launch), lines copied from a real cabinet log: the
+    # rom is Rom('...') in gameStart, the Arguments line is always logged, and
+    # the exit line says batocera-launch, not configgen.
+    v44 = (
+        "[2026-12-17 17:55:39] [DEBUG  ] (batocera_launch.launch:launch:54): Arguments: "
+        "Arguments(system='naomi', rom=PosixPath('/userdata/roms/naomi/crzytaxi.zip'), "
+        "emulator=None, core=None, players=())\n"
+        "[2026-12-17 17:55:41] [DEBUG  ] (batocera_launch.asyncio:call_script:51): calling script: "
+        "[PosixPath('/userdata/system/scripts/hook.sh'), 'gameStart', 'naomi', 'libretro', "
+        "'flycast', Rom('/userdata/roms/naomi/crzytaxi.zip')]\n"
+        "[2026-12-17 17:58:44] [DEBUG  ] (batocera_launch.launch:launch:87): "
+        "Exiting batocera-launch with status 0\n"
+    )
+    ll = logs.parse_last_launch(v44)
+    check("v44: launch found", ll is not None and ll.game == "crzytaxi.zip")
+    check("v44: system/emulator/core", ll and (ll.system, ll.emulator, ll.core)
+          == ("naomi", "libretro", "flycast"))
+    check("v44: batocera-launch exit status parsed", ll and ll.status == 0)
+    # No user script -> no gameStart line; the Arguments line still finds it.
+    no_hook = "\n".join(ln for ln in v44.splitlines() if "gameStart" not in ln) + "\n"
+    ll = logs.parse_last_launch(no_hook.replace("status 0", "status 139"))
+    check("v44 without gameStart: launch still found",
+          ll is not None and ll.system == "naomi" and ll.emulator == "?")
+    check("v44 without gameStart: status parsed", ll and ll.status == 139)
+    # The Toolbox's own v44 launch is skipped too.
+    self44 = v44 + ("[x] Arguments: Arguments(system='ports', "
+                    "rom=PosixPath('/userdata/roms/ports/Toolbox.sh'), emulator=None)\n")
+    ll = logs.parse_last_launch(self44)
+    check("v44: skips the Toolbox's own launch", ll and ll.game == "crzytaxi.zip")
+
     # the Toolbox is itself a Port: its own gameStart is always last, so the
     # card must skip it and report the game launched before the viewer.
     self_after = (clean.replace("status 0", "status 1") +
@@ -908,6 +1014,7 @@ def main() -> int:
         test_audit(tmp)
         test_backup(tmp)
         test_shaders(tmp)
+        test_shaders_v44(tmp)
         test_bios(tmp)
         test_restore(tmp)
         test_romarr_sync(tmp)

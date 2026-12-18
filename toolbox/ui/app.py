@@ -295,6 +295,8 @@ class App:
                         "the file exists but wouldn't read - not editing it")
             return
         self.sh_presets = shaders.enumerate_presets()
+        self.sh_mode = shaders.mode(self.bver)
+        self.sh_entries = shaders.read_set_entries() if self.sh_mode == "shaderset" else {}
         # Only systems we actually have games for: no point shading an empty one.
         self.sh_systems = config.list_systems_with_roms()
         self.state, self.menu_index = "shaders_systems", 0
@@ -597,8 +599,8 @@ class App:
             if action == CONFIRM:
                 self.state = "bios_detail"
 
-    BIOS_COLS = [("SYSTEM", 0.09, "l"), ("OK", 0.52, "r"), ("MISSING", 0.66, "r"),
-                 ("INVALID", 0.80, "r"), ("UNTESTED", 0.95, "r")]
+    BIOS_COLS = [("SYSTEM", 0.09, "l"), ("OK", 0.60, "r"), ("MISSING", 0.77, "r"),
+                 ("WRONG MD5", 0.95, "r")]
 
     def draw_bios(self) -> None:
         self._title("BIOS CHECK")
@@ -644,7 +646,7 @@ class App:
             else:
                 color = GREEN if sel else WHITE
             name = f"{r.system} *" if r.bios_free else r.system
-            cells = [name, str(r.ok), str(r.missing), str(r.invalid), str(r.untested)]
+            cells = [name, str(r.ok), str(r.missing), str(r.wrong)]
             for (label, xf, al), val in zip(self.BIOS_COLS, cells):
                 self._cell(self.f_small, val, int(self.W * xf), y, color, al)
         self._text(self.f_small, f"{start + 1}-{start + len(visible)} of {len(rows)}",
@@ -669,14 +671,16 @@ class App:
                     if sysb.bios_free else f"selected core: {sysb.core}")
             self._text(self.f_small, note, int(self.H * 0.26),
                        color=TEAL if sysb.bios_free else DIM)
-        bad = [f for f in sysb.files if f.status in (bios.STATUS_MISSING, bios.STATUS_INVALID)]
+        bad = [f for f in sysb.files if f.status in bios.BAD_STATUSES]
         rows = bad or sysb.files
         top = int(self.H * 0.32)
         rh = int(self.row_h * 0.8)
         for i, f in enumerate(rows[:14]):
             y = top + i * rh
-            color = RED if f.status in (bios.STATUS_MISSING, bios.STATUS_INVALID) else DIM
-            self._text(self.f_small, f"{f.status:<9} {f.path}", y, color=color,
+            color = RED if f.status in bios.BAD_STATUSES else DIM
+            label = "MISSING" if f.status == bios.STATUS_MISSING else (
+                "WRONG MD5" if f.status in bios.BAD_STATUSES else f.status)
+            self._text(self.f_small, f"{label:<10} {f.path}", y, color=color,
                        left=int(self.W * 0.06))
         self._hint(["Esc/B/Enter: back"])
 
@@ -1255,14 +1259,14 @@ class App:
             self._text(self.f_mid, "No systems found.", int(self.H * 0.45))
             self._hint(["Esc/B: back"])
             return
-        self._text(self.f_small, "pick a system  (current renderer shader shown)",
+        self._text(self.f_small, "pick a system  (current shader shown)",
                    int(self.H * 0.22), color=DIM)
         labels = []
         for s in self.sh_systems:
-            cur = shaders.get_renderer(s, self.sh_conf) or "(inherit global)"
+            cur = shaders.current_label(s, self.sh_conf, self.sh_entries, how=self.sh_mode)
             labels.append(f"{s:<14} {cur}")
         self._list(labels, self.menu_index, top=int(self.H * 0.30),
-                   font=self.f_small, max_rows=12)
+                   font=self.f_small, max_rows=11)
         self._hint(["Up/Down: move", "Enter/A: choose", "Esc/B: back"])
 
     def _load_browse(self) -> None:
@@ -1306,13 +1310,16 @@ class App:
 
     def _apply_shader(self, value: str | None) -> None:
         try:
-            shaders.set_renderer(self.sh_system, value, presets=self.sh_presets)
+            shaders.set_shader(self.sh_system, value, presets=self.sh_presets, how=self.sh_mode)
             self.sh_conf = shaders._read_conf_text()
+            if self.sh_mode == "shaderset":
+                self.sh_entries = shaders.read_set_entries()
         except (ValueError, OSError) as e:
             self._flash(f"Failed: {e}", "shaders_systems")
             return
         if value == shaders.INHERIT:
-            self._flash(f"{self.sh_system}: cleared (inherits global)", "shaders_systems")
+            now = shaders.current_label(self.sh_system, self.sh_conf, self.sh_entries, how=self.sh_mode)
+            self._flash(f"{self.sh_system}: cleared, now {now}", "shaders_systems")
         else:
             self._flash(f"{self.sh_system} -> {value}", "shaders_systems")
 
@@ -1322,7 +1329,7 @@ class App:
         self._text(self.f_small, f"{self.sh_system}   /   {loc}", int(self.H * 0.22), color=TEAL)
         labels = [lbl for lbl, _, _ in self.sh_items]
         self._list(labels, self.menu_index, top=int(self.H * 0.30),
-                   font=self.f_small, max_rows=12)
+                   font=self.f_small, max_rows=11)
         self._hint(["Up/Down: move", "Enter/A: open/set", "Esc/B: up"])
 
     # ===================================================================

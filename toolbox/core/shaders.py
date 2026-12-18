@@ -1,9 +1,17 @@
 """Safe per-system shader picker.
 
-The cabinet drives shaders almost entirely through ``<system>-renderer.shader``
-(a path to a specific preset, e.g. ``crt/crt-royale``), and that key takes
-precedence over the named ``shaderset`` mechanism. So this module manages the
-renderer path: it enumerates the shader presets that ACTUALLY EXIST under the
+Two mechanisms, picked by the installed Batocera version (``mode()``):
+
+* Batocera 43 and older read ``<system>-renderer.shader`` from batocera.conf (a
+  path to one preset, e.g. ``crt/crt-royale``), and that key beats the named
+  ``shaderset``. ``get_renderer()``/``set_renderer()`` manage it.
+* Batocera 44 dropped that key: a shader comes only from a shaderset's
+  ``rendering-defaults.yml``. The Toolbox owns one set, ``toolbox``
+  (``<user shaders>/configs/toolbox/rendering-defaults.yml``), writes the pick
+  there, and points the system at it with ``<system>.shaderset=toolbox``. It
+  never edits any other set. ``get_set_shader()``/``set_set_shader()``.
+
+Either way it enumerates the shader presets that ACTUALLY EXIST under the
 shader dirs and only ever writes one of those, which is what kills the
 silent-fail trap (a typo'd preset name loads nothing, with no error).
 
@@ -14,7 +22,9 @@ timestamped backup before each edit (atomic write, via config).
 """
 from __future__ import annotations
 
+import json
 import re
+from pathlib import Path
 
 from . import config
 
@@ -101,3 +111,139 @@ def set_renderer(system: str, value: str, *, presets: list[str] | None = None) -
 
     # Back up (capped) then write atomically, both handled by config.
     config.write_batocera_conf("\n".join(kept) + "\n")
+
+
+# ---------------------------------------------------------------------------
+# Batocera 44+: the Toolbox-owned shaderset
+# ---------------------------------------------------------------------------
+TOOLBOX_SET = "toolbox"
+
+
+def mode(version: str | None = None) -> str:
+    """``"shaderset"`` on Batocera 44+, ``"renderer"`` before. An unreadable
+    version counts as new: the renderer key does nothing on 44+, while a
+    shaderset at least exists on older releases."""
+    if version is None:
+        from . import bios
+        version = bios.batocera_version()
+    try:
+        major = int(version.split(".")[0])
+    except (ValueError, AttributeError):
+        return "shaderset"
+    return "renderer" if major < 44 else "shaderset"
+
+
+def toolbox_set_path() -> Path:
+    return config.user_shaders_dir() / "configs" / TOOLBOX_SET / "rendering-defaults.yml"
+
+
+def read_set_entries(path: Path | None = None) -> dict[str, str]:
+    """``{system: preset}`` from the Toolbox's own yml. It only ever holds what
+    ``write_set_entries`` wrote (``<sys>:`` then ``  shader: "<preset>"``), so a
+    line parser is enough and no YAML library is needed."""
+    path = path or toolbox_set_path()
+    try:
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return {}
+    out: dict[str, str] = {}
+    current = None
+    for line in text.splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        if not line.startswith((" ", "\t")):
+            current = line.split(":", 1)[0].strip()
+            continue
+        key, _, val = line.strip().partition(":")
+        if current and current != "default" and key == "shader":
+            val = val.strip()
+            try:
+                val = json.loads(val) if val.startswith('"') else val
+            except ValueError:
+                pass
+            if val and val != "null":
+                out[current] = val
+    return out
+
+
+def write_set_entries(entries: dict[str, str], path: Path | None = None) -> None:
+    """Rewrite the Toolbox yml. ``default: {}`` is always there: batocera-launch
+    loads the file with ``yaml.load`` and an empty file would come back as None
+    and crash the launch. Values are JSON strings, which are valid YAML and
+    survive spaces, colons and ``#`` in preset paths."""
+    path = path or toolbox_set_path()
+    lines = ["## Written by Batocera Toolbox (Shaders). Edit it from the Toolbox:",
+             "## it rewrites this file on every change.",
+             "default: {}"]
+    for system in sorted(entries):
+        lines += [f"{system}:", f"  shader: {json.dumps(entries[system])}"]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    config.atomic_write_text(path, "\n".join(lines) + "\n")
+
+
+def _conf_value(key: str, text: str) -> str | None:
+    rx = re.compile(rf"^\s*{re.escape(key)}\s*=\s*(.*)$", re.MULTILINE)
+    m = rx.search(text)
+    return m.group(1).strip() if m else None
+
+
+def get_set_shader(system: str, text: str | None = None,
+                   entries: dict[str, str] | None = None) -> str:
+    """What the system uses on 44+, as a label for the system list."""
+    text = _read_conf_text() if text is None else text
+    own = _conf_value(f"{system}.shaderset", text)
+    if own == TOOLBOX_SET:
+        entries = read_set_entries() if entries is None else entries
+        return entries.get(system) or "(toolbox set, no shader)"
+    if own:
+        return f"(set: {own})"
+    glob = _conf_value("global.shaderset", text)
+    return f"(global set: {glob})" if glob else "(inherit global)"
+
+
+def set_set_shader(system: str, value: str, *, presets: list[str] | None = None) -> None:
+    """44+: pick a preset for one system through the Toolbox set, or clear it.
+
+    ``value`` must be a real preset or ``INHERIT``. Setting writes the yml entry
+    and ``<system>.shaderset=toolbox``. INHERIT drops the yml entry and removes
+    ``<system>.shaderset`` only when it names the Toolbox set, so a set you
+    chose by hand is never touched. Validation happens before any write.
+    """
+    if value != INHERIT:
+        valid = enumerate_presets() if presets is None else presets
+        if value not in valid:
+            raise ValueError(f"not a valid shader preset: {value!r}")
+
+    text = _read_conf_text()       # raises on an unreadable conf: no rewrite
+    entries = read_set_entries()
+    if value == INHERIT:
+        entries.pop(system, None)
+    else:
+        entries[system] = value
+    write_set_entries(entries)
+
+    rx = re.compile(rf"^\s*{re.escape(system)}\.shaderset\s*=\s*(.*)$")
+    lines = text.splitlines()
+    if value == INHERIT:
+        kept = [ln for ln in lines if not ((m := rx.match(ln)) and m.group(1).strip() == TOOLBOX_SET)]
+    else:
+        kept = [ln for ln in lines if not rx.match(ln)] + [f"{system}.shaderset={TOOLBOX_SET}"]
+    if kept != lines:
+        config.write_batocera_conf("\n".join(kept) + "\n")
+
+
+def current_label(system: str, text: str | None = None,
+                  entries: dict[str, str] | None = None, *, how: str | None = None) -> str:
+    """Label for the system list in whichever mode is active."""
+    if (how or mode()) == "renderer":
+        return get_renderer(system, text) or "(inherit global)"
+    return get_set_shader(system, text, entries)
+
+
+def set_shader(system: str, value: str, *, presets: list[str] | None = None,
+               how: str | None = None) -> None:
+    """Apply a pick in whichever mode is active."""
+    if (how or mode()) == "renderer":
+        set_renderer(system, value, presets=presets)
+    else:
+        set_set_shader(system, value, presets=presets)
