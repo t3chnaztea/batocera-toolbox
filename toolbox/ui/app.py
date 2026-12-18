@@ -18,7 +18,7 @@ from pathlib import Path
 import pygame
 
 from .. import __version__
-from ..core import config, backup, audit, shaders, bios, restore, library, perf, cheevos, logs, romarr_sync
+from ..core import config, backup, audit, shaders, bios, restore, library, perf, cheevos, logs, romarr_sync, update
 from . import controls
 from .controls import UP, DOWN, LEFT, RIGHT, CONFIRM, BACK, SELECT, QUIT
 
@@ -71,6 +71,13 @@ class App:
         self.setup_step = 0
         self.setup_return = "main"
         self.setup_assigned: list[int] = []      # buttons taken so far this wizard
+
+        # update check: a daemon thread asks GitHub (cached for a day) and only
+        # ever sets upd_tag, so a slow or absent network never delays the menu.
+        self.upd_tag: str | None = None       # newer release tag, if any
+        self.upd_done = False
+        self.upd_result: tuple[bool, str] | None = None
+        threading.Thread(target=self._update_check_thread, daemon=True).start()
 
         self.running = True
         # First run with a gamepad and no saved mapping -> learn the buttons.
@@ -214,7 +221,8 @@ class App:
     # Done-flag attribute for every worker, cleared together on cancel/error so a
     # stale flag can't immediately re-trigger _poll_workers after we bail out.
     _DONE_FLAGS = ("audit_done", "bios_done", "rs_listed", "lib_done", "ch_done",
-                   "bk_done", "rs_done", "lib_apply_done", "rr_listed", "rr_done")
+                   "bk_done", "rs_done", "lib_apply_done", "rr_listed", "rr_done",
+                   "upd_done")
 
     def _clear_done_flags(self) -> None:
         for attr in self._DONE_FLAGS:
@@ -264,13 +272,61 @@ class App:
                   ("Performance", "perf"), ("RetroAchievements", "cheevos"), ("Crash Logs", "logs"),
                   ("Controller setup", "ctlsetup"), ("Quit", "quit")]
 
+    def _main_items(self) -> list[tuple[str, str]]:
+        """MAIN_ITEMS, plus "Update to vX" above Quit when a release is out."""
+        if not self.upd_tag:
+            return self.MAIN_ITEMS
+        return self.MAIN_ITEMS[:-1] + [(f"Update to {self.upd_tag}", "update"), self.MAIN_ITEMS[-1]]
+
     def on_main(self, action: str) -> None:
-        self._move(len(self.MAIN_ITEMS), action)
+        items = self._main_items()
+        self._move(len(items), action)
         if action == CONFIRM:
-            target = self.MAIN_ITEMS[self.menu_index][1]
+            target = items[self.menu_index][1]
             getattr(self, f"_enter_{target}", lambda: None)()
         elif action == BACK:
-            self.menu_index = len(self.MAIN_ITEMS) - 1
+            self.menu_index = len(items) - 1
+
+    # ===================================================================
+    # UPDATE: newer release -> confirm -> install.sh --update for that tag
+    # ===================================================================
+    def _update_check_thread(self) -> None:
+        try:
+            tag = update.check()
+        except Exception:                 # a check must never take the app down
+            return
+        if update.is_newer(tag, __version__):
+            self.upd_tag = tag
+
+    def _enter_update(self) -> None:
+        if self.upd_tag:
+            self.state, self.menu_index = "update_confirm", 0
+
+    def on_update_confirm(self, action: str) -> None:
+        if action == BACK:
+            self.state, self.menu_index = "main", 0
+        elif action == CONFIRM and self.upd_tag:
+            self.upd_done, self.upd_result = False, None
+            self._spawn(self._update_thread, "upd_done")
+            self.state = "update_running"
+
+    def _update_thread(self) -> None:
+        self.upd_result = update.run_update(self.upd_tag)
+
+    def draw_update_confirm(self) -> None:
+        self._title("UPDATE")
+        self._text(self.f_mid, f"Install {self.upd_tag}?  (you have v{__version__})",
+                   int(self.H * 0.38), color=GREEN)
+        self._text(self.f_small, "Downloads the release from GitHub and runs its installer.",
+                   int(self.H * 0.48), color=WHITE)
+        self._text(self.f_small, "Your settings are kept. ES restarts when you close the Toolbox.",
+                   int(self.H * 0.54), color=DIM)
+        self._hint(["Enter/A: install", "Esc/B: back"])
+
+    def draw_update_running(self) -> None:
+        self._title("UPDATE")
+        self._text(self.f_mid, f"Installing {self.upd_tag}...", int(self.H * 0.42), color=GREEN)
+        self._hint(["please wait..."])
 
     def _enter_backup(self) -> None:
         if not config.backup_configured():
@@ -405,7 +461,7 @@ class App:
 
     def draw_main(self) -> None:
         self._title("BATOCERA TOOLBOX")
-        labels = [name for name, _ in self.MAIN_ITEMS]
+        labels = [name for name, _ in self._main_items()]
         # Show every item when it fits: the default 10-row window hid
         # "Controller setup" and "Quit" below the fold at 720p.
         top = int(self.H * 0.17)
@@ -1369,6 +1425,15 @@ class App:
             else:
                 self._flash("Backup failed to start", "main")
             self.bk_done = False
+        elif self.state == "update_running" and self.upd_done:
+            ok, last = self.upd_result or (False, "no result")
+            if ok:
+                tag, self.upd_tag = self.upd_tag, None
+                self._flash(f"Updated to {tag}.", "main",
+                            "Quit and reopen the Toolbox to run it.")
+            else:
+                self._flash("Update failed.", "main", last[:90])
+            self.upd_done = False
         elif self.state == "audit_loading" and self.audit_done:
             self.state, self.menu_index, self.audit_index = "audit", 0, 0
             self.audit_done = False
@@ -1479,7 +1544,11 @@ class App:
         free for the controls hint, RGUI-style)."""
         m = getattr(self, "_m", int(min(self.W, self.H) * 0.03))
         y = m + int(14 * self.s) + self.f_big.get_height() - self.f_small.get_height() - int(2 * self.s)
-        surf = self.f_small.render(f"Toolbox v{__version__}  ·  Batocera {self.bver}", True, DIM)
+        if self.upd_tag:
+            surf = self.f_small.render(f"Toolbox v{__version__} ({self.upd_tag} out)  ·  Batocera {self.bver}",
+                                       True, PINK)
+        else:
+            surf = self.f_small.render(f"Toolbox v{__version__}  ·  Batocera {self.bver}", True, DIM)
         self.screen.blit(surf, (self.W - m - int(20 * self.s) - surf.get_width(), y))
 
     # ===================================================================

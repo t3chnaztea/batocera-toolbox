@@ -308,6 +308,42 @@ def test_shaders_v44(tmp: Path) -> None:
           shaders.read_set_entries() == {"x": 'odd "name": #1'})
 
 
+def test_update(tmp: Path) -> None:
+    from toolbox.core import update, config
+    print("[update]")
+    check("parse v0.4.3", update.parse_version("v0.4.3") == (0, 4, 3))
+    check("parse 0.4.2", update.parse_version("0.4.2") == (0, 4, 2))
+    check("parse junk -> None", update.parse_version("main") is None)
+    check("v0.4.10 newer than 0.4.9 (numeric, not text)", update.is_newer("v0.4.10", "0.4.9"))
+    check("same version not newer", not update.is_newer("v0.4.2", "0.4.2"))
+    check("older not newer", not update.is_newer("v0.4.1", "0.4.2"))
+    check("None not newer", not update.is_newer(None, "0.4.2"))
+
+    calls = []
+    def fake(tag):
+        def f():
+            calls.append(tag)
+            return tag
+        return f
+    cache = config.app_state_dir() / "update.json"
+    if cache.exists():
+        cache.unlink()
+    check("first check fetches", update.check(now=1000, fetch=fake("v0.5.0")) == "v0.5.0" and calls == ["v0.5.0"])
+    check("within a day: cached, no fetch",
+          update.check(now=1000 + 3600, fetch=fake("v9.9.9")) == "v0.5.0" and len(calls) == 1)
+    check("after a day: fetches again",
+          update.check(now=1000 + 2 * 86400, fetch=fake("v0.5.1")) == "v0.5.1" and len(calls) == 2)
+    check("failed fetch keeps the last good tag",
+          update.check(force=True, now=1000 + 3 * 86400, fetch=lambda: None) == "v0.5.1")
+    settings = config.load_settings()
+    config.save_settings(dict(settings, update_check=False))
+    check("update_check=false disables the check",
+          update.check(force=True, fetch=fake("v1.0.0")) is None and "v1.0.0" not in calls)
+    config.save_settings(settings)
+    ok, msg = update.run_update("main; rm -rf /")
+    check("run_update refuses a non-release tag before downloading", not ok and "not a release tag" in msg)
+
+
 def test_bios(tmp: Path) -> None:
     from toolbox.core import bios
     print("[bios]")
@@ -1016,6 +1052,7 @@ def main() -> int:
         test_shaders(tmp)
         test_shaders_v44(tmp)
         test_bios(tmp)
+        test_update(tmp)
         test_restore(tmp)
         test_romarr_sync(tmp)
         test_library(tmp)

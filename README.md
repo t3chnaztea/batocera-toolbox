@@ -249,6 +249,13 @@ curl -fsSL https://raw.githubusercontent.com/t3chnaztea/batocera-toolbox/main/in
 curl -fsSL https://raw.githubusercontent.com/t3chnaztea/batocera-toolbox/main/install.sh | bash -s -- --config      # re-run the onboarding wizard
 ```
 
+**Updating from the couch:** once a day the Toolbox asks GitHub for the latest
+release. When there's a newer one, the title bar turns amber and the main menu
+gets an **Update to vX.Y.Z** item, which runs that release's `install.sh
+--update` for you. Your settings are kept, and EmulationStation restarts when
+you close the Toolbox. That daily check is the only request the Toolbox makes
+on its own; turn it off with `"update_check": false` in `settings.json`.
+
 Or push from a dev machine instead:
 
 ```bash
@@ -281,6 +288,8 @@ your network. Create
 `dest/userdata/...` and `dest/roms/`. Until this is set, Backup/Restore show a
 "no backup target configured" message instead of doing anything.
 
+Add `"update_check": false` to the same file to stop the daily update check.
+
 ## Architecture
 
 ```
@@ -299,6 +308,8 @@ toolbox/
       perf.py           per-system run-ahead + overclock toggles
       cheevos.py        RetroAchievements profile view (read-only)
       logs.py           crash-log viewer: parse last launch + tail logs
+      romarr_sync.py    drain ROMarr's staging dir into /userdata/roms
+      update.py         daily release check + in-app update
     ui/app.py           pygame state-machine UI (menu + all modules)
     ui/controls.py      keyboard + gamepad input, first-run button wizard
     assets/             bundled DejaVuSansMono.ttf
@@ -312,7 +323,7 @@ without pygame, a network, or a real `/userdata`.
 ## Test
 
 ```bash
-python3 tests/selftest.py      # 244 assertions, no pygame/network needed
+python3 tests/selftest.py      # 287 assertions, no pygame/network needed
 ```
 
 ## More tiny tools for home labs

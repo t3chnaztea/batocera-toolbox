@@ -66,6 +66,13 @@ resolve_src() {
 }
 
 restart_es() {
+  # The in-app updater runs us from inside the Toolbox, an ES Port: killing ES
+  # then would yank the screen. It sets this and the launcher restarts ES after
+  # the Toolbox closes instead.
+  if [ "${TOOLBOX_NO_ES_RESTART:-}" = "1" ]; then
+    : >/tmp/toolbox-es-restart 2>/dev/null || true
+    return
+  fi
   local pid
   pid="$(pidof emulationstation 2>/dev/null || true)"
   if [ -n "$pid" ]; then
@@ -82,8 +89,12 @@ install_payload() {
   else
     rm -rf "$PORTS/toolbox"; cp -r "$SRC/toolbox" "$PORTS/toolbox"
   fi
-  cp "$SRC/toolbox.sh" "$PORTS/Toolbox.sh"
-  chmod +x "$PORTS/Toolbox.sh"
+  # Copy then rename: bash reads a running script as it goes, and the in-app
+  # updater runs while Toolbox.sh is still executing. An in-place cp would feed
+  # it the new file from the old offset; a rename leaves it the old inode.
+  cp "$SRC/toolbox.sh" "$PORTS/.Toolbox.sh.new"
+  chmod +x "$PORTS/.Toolbox.sh.new"
+  mv -f "$PORTS/.Toolbox.sh.new" "$PORTS/Toolbox.sh"
   for art in Toolbox-image.png Toolbox-wheel.png; do
     [ -f "$SRC/media/$art" ] && cp "$SRC/media/$art" "$PORTS/images/"
   done
