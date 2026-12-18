@@ -404,7 +404,21 @@ class App:
     def draw_main(self) -> None:
         self._title("BATOCERA TOOLBOX")
         labels = [name for name, _ in self.MAIN_ITEMS]
-        self._list(labels, self.menu_index, top=int(self.H * 0.22))
+        # Show every item when it fits: the default 10-row window hid
+        # "Controller setup" and "Quit" below the fold at 720p.
+        top = int(self.H * 0.17)
+        m = getattr(self, "_m", int(min(self.W, self.H) * 0.03))
+        hint_y = self.H - m - int(12 * self.s) - self.f_small.get_height()
+        fit = max(1, (hint_y - top - int(8 * self.s)) // self.row_h)
+        rows = min(len(labels), fit)
+        self._list(labels, self.menu_index, top=top, max_rows=rows)
+        if rows < len(labels):
+            start = max(0, min(self.menu_index - rows // 2, len(labels) - rows))
+            more = [s for s, show in (("more above", start > 0),
+                                      ("more below", start + rows < len(labels))) if show]
+            surf = self.f_small.render("  ".join(more), True, DIM)
+            self.screen.blit(surf, (self.W - m - int(20 * self.s) - surf.get_width(),
+                                    top + rows * self.row_h))
         self._hint(["Up/Down: move", "Enter/A: open", "Esc/B: back"])
 
     # ===================================================================
