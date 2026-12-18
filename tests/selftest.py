@@ -576,6 +576,8 @@ def test_perf(tmp: Path) -> None:
     print("[perf]")
 
     base = "snes.ratio=4/3\nglobal.bezel=thebezelproject\n"
+    check("overclock covers neogeo (fbneo.* keys don't reach it)",
+          perf.OVERCLOCK.get("neogeo") == ("fbneo-cpu-speed-adjust", "200%"))
     check("get_key missing -> None", perf.get_key(base, "nes.runahead") is None)
     check("get_key present", perf.get_key(base, "snes.ratio") == "4/3")
     t = perf.set_key(base, "nes.runahead", "1")

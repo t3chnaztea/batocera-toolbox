@@ -33,6 +33,9 @@ OVERCLOCK = {
     "nes": ("fceumm_overclocking", "2x-VBlank"),
     "snes": ("overclock_superfx", "200%"),
     "fbneo": ("fbneo-cpu-speed-adjust", "200%"),
+    # neogeo runs the same FBNeo core, but batocera.conf keys are scoped per
+    # system folder, so it needs its own entry (fbneo.* does not cover it).
+    "neogeo": ("fbneo-cpu-speed-adjust", "200%"),
 }
 
 
