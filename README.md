@@ -222,7 +222,8 @@ curl -fsSL https://raw.githubusercontent.com/t3chnaztea/batocera-toolbox/v0.4.2/
 It downloads the Toolbox, installs it into the PORTS menu with its icon and
 description, and (in an interactive shell) runs a short onboarding wizard
 (optional backup target + the bezel fix below). No `git` needed; Batocera
-already ships Python, pygame, rsync, curl, and whiptail.
+already ships Python, pygame, rsync, and curl. The wizard uses whiptail
+when it's there and plain prompts when it isn't (Batocera 44 dropped it).
 
 That one-liner pins to the **`v0.4.2`** release for a reproducible install. For
 the rolling latest, swap `v0.4.2` for `main` (or set `TOOLBOX_REF=main`). As

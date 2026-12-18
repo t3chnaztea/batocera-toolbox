@@ -12,7 +12,8 @@
 #   install.sh --uninstall [--purge] remove Toolbox (keeps settings.json unless --purge)
 #   install.sh --config              re-run the onboarding wizard only
 #
-# Batocera ships python3, pygame, rsync, curl, tar, whiptail; no extra deps.
+# Batocera ships python3, pygame, rsync, curl, tar; no extra deps. whiptail is
+# optional (gone in v44): onboarding falls back to plain prompts without it.
 set -euo pipefail
 
 REPO="t3chnaztea/batocera-toolbox"
